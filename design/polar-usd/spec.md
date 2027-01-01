@@ -1,6 +1,6 @@
 # Cobro en dólares con Polar
 
-**Estado:** propuesta para revisión · **Alcance:** sumar Polar como segundo gateway, al lado de Mercado Pago, para cobrar suscripciones y pagos únicos en USD a quien paga desde el exterior · **Origen:** decisiones D21, D22 y D23 del [spec de sync y mobile de Dotnote](https://github.com/tapiaw38/dotnote/blob/design/sync-mobile/design/sync-mobile/spec.md) (PR #27 de `tapiaw38/dotnote`).
+**Estado:** propuesta para revisión · **Alcance:** sumar Polar como segundo gateway, al lado de Mercado Pago, para cobrar suscripciones y pagos únicos en USD a quien paga desde el exterior · **Origen:** decisiones D21, D22 y D23 del [spec de sync y mobile de Dotnote](https://github.com/tapiaw38/dotnote/blob/docs/spec-sync-nube-mobile/design/sync-mobile/spec.md) (PR #27 de `tapiaw38/dotnote`).
 
 Rama base: `develop` (dc75a98), porque `main` está atrasada respecto de los planes, el checkout alojado, los pagos únicos con Checkout Pro y el derecho vigente por persona.
 
