@@ -59,6 +59,15 @@ class Settings(BaseSettings):
     # at the product's own screen.
     mercadopago_back_url: str = os.environ.get("MP_BACK_URL", "")
 
+    # Outbound product webhooks, formatted as tenant:https://url,tenant2:https://url.
+    tenant_webhooks: str = os.environ.get("TENANT_WEBHOOKS", "")
+    tenant_webhook_secret: str = os.environ.get("TENANT_WEBHOOK_SECRET", "")
+
+    polar_access_token: str = os.environ.get("POLAR_ACCESS_TOKEN", "")
+    polar_webhook_secret: str = os.environ.get("POLAR_WEBHOOK_SECRET", "")
+    polar_server: str = os.environ.get("POLAR_SERVER", "production")
+    polar_success_url: str = os.environ.get("POLAR_SUCCESS_URL", "")
+
     database_url: str = os.environ.get(
         "DATABASE_URL",
         "postgresql://payments:payments@localhost:5432/payments",

@@ -32,6 +32,8 @@ class SubscriptionService:
         webhook_url: str = "",
         back_url: str = "",
         tenant: str = "default",
+        polar=None,
+        polar_success_url: str = "",
     ):
         self.db = db
         self.mp = mp_subscription
@@ -41,6 +43,8 @@ class SubscriptionService:
         # API key, so a product can only ever see its own rows even when it
         # asks for an id that belongs to another one.
         self.tenant = tenant
+        self.polar = polar
+        self.polar_success_url = polar_success_url
 
     @staticmethod
     def _as_datetime(value: str | None) -> datetime | None:
@@ -58,6 +62,24 @@ class SubscriptionService:
         return 1, "months"
 
     def create_plan(self, data: PlanCreate) -> Plan:
+        if data.gateway == "polar":
+            if not self.polar:
+                raise ValueError("polar_not_configured")
+            if data.currency.upper() != "USD":
+                raise ValueError("polar_currency_must_be_usd")
+            if not data.gateway_plan_id:
+                raise ValueError("polar_product_required")
+            self.polar.get_product(data.gateway_plan_id)
+            plan = Plan(
+                tenant=self.tenant, name=data.name, description=data.description,
+                amount=data.amount, currency="USD", interval=data.interval,
+                interval_count=data.interval_count, gateway="polar",
+                gateway_plan_id=data.gateway_plan_id, plan_metadata=data.metadata or {},
+            )
+            self.db.add(plan)
+            self.db.commit()
+            self.db.refresh(plan)
+            return plan
         if not self.back_url:
             raise ValueError("back_url_not_configured")
         plan = Plan(
@@ -91,8 +113,10 @@ class SubscriptionService:
         self.db.refresh(plan)
         return plan
 
-    def list_plans(self, active_only: bool = True) -> list[Plan]:
+    def list_plans(self, active_only: bool = True, gateway: str | None = None) -> list[Plan]:
         q = self.db.query(Plan).filter(Plan.tenant == self.tenant)
+        if gateway:
+            q = q.filter(Plan.gateway == gateway)
         if active_only:
             q = q.filter(Plan.active == 1)
         return q.order_by(Plan.id).all()
@@ -530,6 +554,8 @@ class SubscriptionService:
         plan = self.get_plan(data.plan_id)
         if not plan:
             raise ValueError("plan_not_found")
+        if plan.gateway == "polar":
+            return self._start_polar_hosted_subscription(data, plan)
         if not self.webhook_url:
             raise ValueError("subscription_webhook_url_not_configured")
         if not self.back_url:
@@ -586,6 +612,56 @@ class SubscriptionService:
         self.db.commit()
         self.db.refresh(sub)
         return sub, init_point
+
+    def _start_polar_hosted_subscription(self, data: HostedSubscriptionCreate, plan: Plan):
+        if not self.polar:
+            raise ValueError("polar_not_configured")
+        if not self.polar_success_url:
+            raise ValueError("polar_success_url_not_configured")
+        pending = (
+            self.db.query(Subscription)
+            .filter(
+                Subscription.tenant == self.tenant, Subscription.user_id == data.user_id,
+                Subscription.gateway == "polar", Subscription.plan_id == plan.id,
+                Subscription.status == "pending", Subscription.payer_email == data.payer_email,
+            )
+            .order_by(Subscription.created_at.desc()).first()
+        )
+        if pending:
+            result = self.polar.create_checkout({
+                "products": [plan.gateway_plan_id], "external_customer_id": data.user_id,
+                "customer_email": data.payer_email, "success_url": self.polar_success_url,
+                "metadata": {"tenant": self.tenant, "user_id": data.user_id, "plan_id": plan.id},
+            })
+            url = result.get("url") or ""
+            if not url:
+                raise ValueError("gateway_returned_no_init_point")
+            return pending, url
+        if self.live_subscription(data.user_id):
+            raise ValueError("already_subscribed")
+        sub = Subscription(
+            tenant=self.tenant, plan_id=plan.id, user_id=data.user_id,
+            gateway="polar", status="pending", payer_email=data.payer_email,
+        )
+        self.db.add(sub)
+        try:
+            self.db.flush()
+            result = self.polar.create_checkout({
+                "products": [plan.gateway_plan_id],
+                "external_customer_id": data.user_id,
+                "customer_email": data.payer_email,
+                "success_url": self.polar_success_url,
+                "metadata": {"tenant": self.tenant, "user_id": data.user_id, "plan_id": plan.id},
+            })
+            url = result.get("url") or ""
+            if not url:
+                raise ValueError("gateway_returned_no_init_point")
+        except Exception:
+            self.db.rollback()
+            raise
+        self.db.commit()
+        self.db.refresh(sub)
+        return sub, url
 
     def _resume_pending(
         self, pending: Subscription, plan_id: int, payer_email: str
@@ -785,6 +861,8 @@ class SubscriptionService:
 
     def pause_subscription(self, subscription_id: int) -> Subscription | None:
         sub = self.get_subscription(subscription_id)
+        if sub and sub.gateway == "polar":
+            raise ValueError("pause_not_supported")
         if not sub or not sub.gateway_subscription_id:
             return None
         try:
@@ -805,6 +883,8 @@ class SubscriptionService:
         only way back is for them to authorise a new one.
         """
         sub = self.get_subscription(subscription_id)
+        if sub and sub.gateway == "polar":
+            raise ValueError("pause_not_supported")
         if not sub or not sub.gateway_subscription_id:
             return None
         if sub.status != "paused":
@@ -832,6 +912,14 @@ class SubscriptionService:
         sub = self.get_subscription(subscription_id)
         if not sub or not sub.gateway_subscription_id:
             return None
+        if sub.gateway == "polar":
+            if not self.polar:
+                raise ValueError("polar_not_configured")
+            self.polar.cancel_subscription(sub.gateway_subscription_id)
+            sub.cancel_at_period_end = 1
+            self.db.commit()
+            self.db.refresh(sub)
+            return sub
         try:
             self.mp.cancel_subscription(sub.gateway_subscription_id)
         except MercadopagoAPIException:

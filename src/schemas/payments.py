@@ -47,6 +47,8 @@ class PreferenceBackUrls(BaseModel):
 
 class PreferenceCreate(BaseModel):
     items: list[PreferenceItem]
+    gateway: str = "mercadopago"
+    gateway_product_id: str | None = None
     payer_email: str
     external_reference: Identifier
     user_id: Identifier

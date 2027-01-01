@@ -30,6 +30,8 @@ class PlanCreate(BaseModel):
     # Whatever the calling product needs to remember about this plan. Stored
     # and returned untouched; nothing here is ever read by this service.
     metadata: dict[str, Any] = {}
+    gateway: str = "mercadopago"
+    gateway_plan_id: str | None = None
 
 
 class PlanUpdate(BaseModel):
@@ -49,6 +51,7 @@ class PlanResponse(BaseModel):
     description: str | None
     amount: float
     currency: str
+    gateway: str | None = "mercadopago"
     interval: str
     interval_count: int
     gateway_plan_id: str | None
@@ -109,6 +112,7 @@ class HostedSubscriptionCreate(BaseModel):
     plan_id: int
     user_id: str
     payer_email: str
+    gateway: str = "mercadopago"
 
 
 class HostedSubscriptionResponse(BaseModel):

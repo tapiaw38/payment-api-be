@@ -3,6 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from api.v1.dependencies.subscriptions import get_db, get_mp_payment_service
 from gateways.mercadopago.exceptions import MercadopagoAPIException
 from gateways.mercadopago.payment_service import MercadopagoPaymentService
+from gateways.polar.client import PolarClient
+from config.settings import settings
 from schemas.payments import PaymentCreate, PaymentResponse, PaymentWithSavedMethodCreate, PreferenceCreate, PreferenceResponse
 from services.payment_service import PaymentService
 from sqlalchemy.orm import Session
@@ -19,6 +21,8 @@ def _service(
         db=db,
         mp_payment=mp,
         tenant=getattr(request.state, "tenant", "default"),
+        polar=PolarClient(settings.polar_access_token, settings.polar_server) if settings.polar_access_token else None,
+        polar_success_url=settings.polar_success_url,
     )
 
 
@@ -65,7 +69,8 @@ def create_preference(
     try:
         return service.create_preference(data)
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        code = str(e)
+        raise HTTPException(status_code=503 if code == "polar_not_configured" else 409, detail=code)
     except MercadopagoAPIException as e:
         raise HTTPException(
             status_code=e.status_code,

@@ -6,6 +6,7 @@ from api.v1.dependencies.subscriptions import get_db, get_mp_subscription_servic
 from config.settings import settings
 from gateways.mercadopago.exceptions import MercadopagoAPIException
 from gateways.mercadopago.subscriptions_service import MercadopagoSubscriptionService
+from gateways.polar.client import PolarClient
 from schemas.subscriptions import (
     AdminSubscriptionResponse,
     BillingCycleCreate,
@@ -41,15 +42,18 @@ def _service(
         # Set by the API key middleware. Reading it from the request body
         # instead would let a caller name a tenant it has no key for.
         tenant=getattr(request.state, "tenant", "default"),
+        polar=PolarClient(settings.polar_access_token, settings.polar_server) if settings.polar_access_token else None,
+        polar_success_url=settings.polar_success_url,
     )
 
 
 @router.get("/plans", response_model=list[PlanResponse])
 def list_plans(
     active_only: bool = True,
+    gateway: str | None = None,
     service: SubscriptionService = Depends(_service),
 ):
-    return service.list_plans(active_only=active_only)
+    return service.list_plans(active_only=active_only, gateway=gateway)
 
 
 @router.post("/plans", response_model=PlanResponse)
@@ -61,7 +65,7 @@ def create_plan(
         plan = service.create_plan(data)
         return plan
     except ValueError as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=503 if str(e) == "polar_not_configured" else 400, detail=str(e))
     except MercadopagoAPIException as e:
         raise HTTPException(status_code=e.status_code, detail={"code": e.error_code, "message": e.error_msg})
 
@@ -159,7 +163,8 @@ def start_hosted_subscription(
             subscription_id=sub.id, status=sub.status, init_point=init_point
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e.args[0]))
+        code = str(e.args[0])
+        raise HTTPException(status_code=503 if code == "polar_not_configured" else 400, detail=code)
     except MercadopagoAPIException as e:
         logger.warning(
             "Mercado Pago hosted subscription rejected status=%s code=%s message=%s",
@@ -225,6 +230,8 @@ def get_entitlement(user_id: str, service: SubscriptionService = Depends(_servic
 def pause_subscription(subscription_id: int, service: SubscriptionService = Depends(_service)):
     try:
         subscription = service.pause_subscription(subscription_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except MercadopagoAPIException as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     if not subscription:

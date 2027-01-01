@@ -22,10 +22,14 @@ class PaymentService:
         db: Session,
         mp_payment: MercadopagoPaymentService,
         tenant: str | None = None,
+        polar=None,
+        polar_success_url: str = "",
     ):
         self.db = db
         self.mp = mp_payment
         self.tenant = tenant
+        self.polar = polar
+        self.polar_success_url = polar_success_url
 
     def _scoped(self, query):
         if self.tenant is None:
@@ -214,6 +218,39 @@ class PaymentService:
         return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     def create_preference(self, data) -> dict:
+        if getattr(data, "gateway", "mercadopago") == "polar":
+            if not self.polar:
+                raise ValueError("polar_not_configured")
+            if not self.polar_success_url:
+                raise ValueError("polar_success_url_not_configured")
+            if not data.gateway_product_id:
+                raise ValueError("polar_product_required")
+            total = self.preference_total(data.items)
+            payment, existing = self._reserve(data, total)
+            if payment is None:
+                if existing is None:
+                    raise ValueError("payment_reference_conflict")
+                return {"preference_id": "", "init_point": "", "sandbox_init_point": "", "payment_id": existing.id}
+            payment.gateway = "polar"
+            payment.currency = "USD"
+            try:
+                result = self.polar.create_checkout({
+                    "products": [data.gateway_product_id],
+                    "external_customer_id": data.user_id,
+                    "customer_email": data.payer_email,
+                    "success_url": self.polar_success_url,
+                    "metadata": {"tenant": self.tenant or "default", "user_id": data.user_id,
+                                 "external_reference": data.external_reference},
+                })
+                url = result.get("url") or ""
+                if not url:
+                    raise ValueError("gateway_returned_no_init_point")
+                self.db.commit()
+            except Exception:
+                self.db.rollback()
+                raise
+            return {"preference_id": str(result.get("id", "")), "init_point": url,
+                    "sandbox_init_point": "", "payment_id": payment.id}
         total = self.preference_total(data.items)
         opened = self._already_charged(data.external_reference, data.user_id, total)
         payment = None
