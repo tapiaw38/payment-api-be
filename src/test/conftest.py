@@ -13,6 +13,8 @@ load_dotenv()
 # comes back 401 — which is exactly how five of these tests came to be
 # permanently red and ignored.
 os.environ["PAYMENTS_API_KEYS"] = "test:test-key"
+os.environ["TENANT_WEBHOOKS"] = ""
+os.environ["PAYMENTS_MOCK"] = ""
 
 from api.main import app  # noqa: E402
 

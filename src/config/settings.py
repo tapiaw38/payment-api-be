@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     # at the product's own screen.
     mercadopago_back_url: str = os.environ.get("MP_BACK_URL", "")
 
+    # Local development only: subscribing succeeds at once and no gateway is
+    # called. Ignored unless ENVIRONMENT is dev.
+    mock_gateway: bool = ENVIRONMENT == "dev" and os.environ.get("PAYMENTS_MOCK", "").lower() == "true"
+
     # Outbound product webhooks, formatted as tenant:https://url,tenant2:https://url.
     tenant_webhooks: str = os.environ.get("TENANT_WEBHOOKS", "")
     tenant_webhook_secret: str = os.environ.get("TENANT_WEBHOOK_SECRET", "")

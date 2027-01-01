@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
+from uuid import uuid4
+
 import requests
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -10,6 +12,7 @@ from gateways.mercadopago.exceptions import MercadopagoAPIException
 from gateways.mercadopago.payment_models import PaymentCreate as GatewayPaymentCreate, PaymentPayer as GatewayPaymentPayer
 from gateways.mercadopago.payment_service import MercadopagoPaymentService
 from gateways.mercadopago.subscriptions_service import MercadopagoSubscriptionService
+from services.tenant_webhook import notify_subscription
 from schemas.subscriptions import (
     BillingCycleCreate,
     HostedSubscriptionCreate,
@@ -34,6 +37,7 @@ class SubscriptionService:
         tenant: str = "default",
         polar=None,
         polar_success_url: str = "",
+        mock: bool = False,
     ):
         self.db = db
         self.mp = mp_subscription
@@ -45,6 +49,7 @@ class SubscriptionService:
         self.tenant = tenant
         self.polar = polar
         self.polar_success_url = polar_success_url
+        self.mock = mock
 
     @staticmethod
     def _as_datetime(value: str | None) -> datetime | None:
@@ -61,7 +66,42 @@ class SubscriptionService:
             return interval_count, "days"
         return 1, "months"
 
+    def _create_mock_plan(self, data: PlanCreate) -> Plan:
+        plan = Plan(
+            tenant=self.tenant, name=data.name, description=data.description,
+            amount=data.amount, currency=data.currency.upper(), interval=data.interval,
+            interval_count=data.interval_count, gateway=data.gateway,
+            gateway_plan_id=data.gateway_plan_id, plan_metadata=data.metadata or {},
+        )
+        self.db.add(plan)
+        self.db.commit()
+        self.db.refresh(plan)
+        return plan
+
+    def _start_mock_subscription(self, data: HostedSubscriptionCreate, plan: Plan) -> tuple[Subscription, str]:
+        live = self.db.query(Subscription).filter(
+            Subscription.tenant == self.tenant,
+            Subscription.user_id == data.user_id,
+            Subscription.status.in_(self.LIVE_STATUSES),
+        )
+        for previous in live.all():
+            previous.status = "cancelled"
+        self.db.flush()
+        start = datetime.utcnow()
+        sub = Subscription(
+            tenant=self.tenant, plan_id=plan.id, user_id=data.user_id, gateway=plan.gateway,
+            gateway_subscription_id=f"mock-{uuid4()}", status="authorized",
+            payer_email=data.payer_email, current_period_start=start,
+            current_period_end=start + timedelta(days=30),
+        )
+        self.db.add(sub)
+        self.db.commit()
+        notify_subscription(sub, "subscription.updated")
+        return sub, self.back_url
+
     def create_plan(self, data: PlanCreate) -> Plan:
+        if self.mock:
+            return self._create_mock_plan(data)
         if data.gateway == "polar":
             if not self.polar:
                 raise ValueError("polar_not_configured")
@@ -554,6 +594,8 @@ class SubscriptionService:
         plan = self.get_plan(data.plan_id)
         if not plan:
             raise ValueError("plan_not_found")
+        if self.mock:
+            return self._start_mock_subscription(data, plan)
         if plan.gateway == "polar":
             return self._start_polar_hosted_subscription(data, plan)
         if not self.webhook_url:

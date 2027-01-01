@@ -44,6 +44,7 @@ def _service(
         tenant=getattr(request.state, "tenant", "default"),
         polar=PolarClient(settings.polar_access_token, settings.polar_server) if settings.polar_access_token else None,
         polar_success_url=settings.polar_success_url,
+        mock=settings.mock_gateway,
     )
 
 
